@@ -1,0 +1,1020 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>钻石流光粒子心 - 手势交互</title>
+
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #02050b;
+      font-family: Consolas, "Microsoft YaHei", sans-serif;
+    }
+
+    #canvas3d {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      display: block;
+      background:
+        radial-gradient(circle at center, rgba(180, 215, 255, 0.08), transparent 42%),
+        linear-gradient(to bottom, #070b13 0%, #02050b 58%, #010207 100%);
+    }
+
+    #video {
+      position: fixed;
+      right: 18px;
+      top: 18px;
+      width: 260px;
+      height: 195px;
+      object-fit: cover;
+      border-radius: 14px;
+      border: 1px solid rgba(210, 230, 255, 0.28);
+      transform: scaleX(-1);
+      opacity: 0.72;
+      z-index: 10;
+      background: #000;
+    }
+
+    .panel {
+      position: fixed;
+      left: 20px;
+      top: 20px;
+      z-index: 20;
+      padding: 16px 18px;
+      color: rgba(240, 246, 255, 0.95);
+      background: rgba(6, 10, 18, 0.52);
+      border: 1px solid rgba(200, 225, 255, 0.22);
+      border-radius: 14px;
+      backdrop-filter: blur(10px);
+      line-height: 1.75;
+      font-size: 14px;
+      min-width: 360px;
+    }
+
+    .title {
+      font-size: 18px;
+      color: #fff;
+      letter-spacing: 2px;
+      margin-bottom: 6px;
+    }
+
+    .tips {
+      color: rgba(215, 230, 255, 0.76);
+      font-size: 13px;
+      margin-top: 8px;
+    }
+  </style>
+</head>
+
+<body>
+  <canvas id="canvas3d"></canvas>
+  <video id="video" autoplay playsinline muted></video>
+
+  <div class="panel">
+    <div class="title">钻石流光粒子心</div>
+    <div id="status">正在加载...</div>
+    <div class="tips">
+      默认：钻石流光心<br>
+      1 根手指：所有粒子变成 MXX<br>
+      2 根手指：所有粒子变成 我爱你<br>
+      3 根手指：所有粒子变成 玫瑰花<br>
+      左右移动手掌：旋转<br>
+      手靠近摄像头：放大<br>
+      键盘测试：0 心 / 1 MXX / 2 我爱你 / 3 玫瑰
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from "https://unpkg.com/three@0.164.1/build/three.module.js";
+    import {
+      HandLandmarker,
+      FilesetResolver
+    } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+    const canvas = document.getElementById("canvas3d");
+    const video = document.getElementById("video");
+    const statusEl = document.getElementById("status");
+
+    let W = window.innerWidth;
+    let H = window.innerHeight;
+
+    // =========================================================
+    // Three.js 场景
+    // =========================================================
+    const scene = new THREE.Scene();
+    scene.fog = new THREE.Fog(0x02050b, 10, 34);
+
+    const camera = new THREE.PerspectiveCamera(54, W / H, 0.1, 100);
+    camera.position.set(0, 0, 8.2);
+
+    const renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: false
+    });
+
+    renderer.setSize(W, H);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    renderer.setClearColor(0x02050b, 1);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+
+    const light1 = new THREE.PointLight(0xffffff, 7.2, 40);
+    light1.position.set(0, 3, 6);
+    scene.add(light1);
+
+    const light2 = new THREE.PointLight(0xdcecff, 6, 40);
+    light2.position.set(-4, -1.5, 5);
+    scene.add(light2);
+
+    const light3 = new THREE.PointLight(0xffffff, 5.5, 40);
+    light3.position.set(4, 1, 5);
+    scene.add(light3);
+
+    // =========================================================
+    // 背景星点
+    // =========================================================
+    const bgCount = 1500;
+    const bgPos = new Float32Array(bgCount * 3);
+
+    for (let i = 0; i < bgCount; i++) {
+      bgPos[i * 3] = (Math.random() - 0.5) * 38;
+      bgPos[i * 3 + 1] = (Math.random() - 0.5) * 20;
+      bgPos[i * 3 + 2] = -Math.random() * 22 - 2;
+    }
+
+    const bgGeo = new THREE.BufferGeometry();
+    bgGeo.setAttribute("position", new THREE.BufferAttribute(bgPos, 3));
+
+    const bgMat = new THREE.PointsMaterial({
+      color: 0xeef6ff,
+      size: 0.03,
+      transparent: true,
+      opacity: 0.76
+    });
+
+    const bgStars = new THREE.Points(bgGeo, bgMat);
+    scene.add(bgStars);
+
+    // =========================================================
+    // 工具函数
+    // =========================================================
+    function clamp(v, min, max) {
+      return Math.max(min, Math.min(max, v));
+    }
+
+    function dist2D(a, b) {
+      const dx = a.x - b.x;
+      const dy = a.y - b.y;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+
+    function duplicateToCount(list, targetCount) {
+      if (list.length === 0) {
+        list = [{ x: 0, y: 0, z: 0 }];
+      }
+
+      const out = new Float32Array(targetCount * 3);
+
+      for (let i = 0; i < targetCount; i++) {
+        const p = list[Math.floor(Math.random() * list.length)];
+        out[i * 3] = p.x + (Math.random() - 0.5) * 0.008;
+        out[i * 3 + 1] = p.y + (Math.random() - 0.5) * 0.008;
+        out[i * 3 + 2] = p.z + (Math.random() - 0.5) * 0.008;
+      }
+
+      return out;
+    }
+
+    // =========================================================
+    // 参数
+    // =========================================================
+    const MAX_POINTS = 9800;
+    const PHASES = new Float32Array(MAX_POINTS);
+
+    for (let i = 0; i < MAX_POINTS; i++) {
+      PHASES[i] = Math.random() * Math.PI * 2;
+    }
+
+    function heartFormula(t) {
+      const x = 16 * Math.pow(Math.sin(t), 3);
+      const y =
+        13 * Math.cos(t) -
+        5 * Math.cos(2 * t) -
+        2 * Math.cos(3 * t) -
+        Math.cos(4 * t);
+
+      return { x, y };
+    }
+
+    // =========================================================
+    // 钻石心
+    // =========================================================
+    function generateDiamondHeartTargets() {
+      const raw = [];
+
+      for (let i = 0; i < 7000; i++) {
+        const t = Math.random() * Math.PI * 2;
+        const p = heartFormula(t);
+
+        const r =
+          Math.random() < 0.74
+            ? 0.70 + Math.random() * 0.30
+            : Math.pow(Math.random(), 0.58);
+
+        let x = p.x * 0.118 * r * 1.06;
+        let y = p.y * 0.113 * r * 1.02;
+
+        const side = Math.sqrt(
+          Math.max(0, 1 - Math.min(1, Math.abs(p.x) / 16))
+        );
+
+        let thick = (0.45 + 1.38 * side) * (0.58 + 0.42 * (1 - r));
+        let z = (Math.random() * 2 - 1) * thick * 1.08;
+
+        if (Math.random() < 0.58) {
+          x = Math.round(x / 0.027) * 0.027;
+          y = Math.round(y / 0.027) * 0.027;
+          z = Math.round(z / 0.034) * 0.034;
+        }
+
+        if (y > 0.2) z *= 1.12;
+        if (Math.abs(x) > 1.05) z *= 1.08;
+
+        raw.push({ x, y, z });
+      }
+
+      for (let i = 0; i < 1600; i++) {
+        const t = Math.random() * Math.PI * 2;
+        const p = heartFormula(t);
+        const r = 0.94 + Math.random() * 0.10;
+
+        let x = p.x * 0.118 * r * 1.06;
+        let y = p.y * 0.113 * r * 1.02;
+        let z = (Math.random() * 2 - 1) * 0.42;
+
+        if (Math.random() < 0.68) {
+          x = Math.round(x / 0.024) * 0.024;
+          y = Math.round(y / 0.024) * 0.024;
+          z = Math.round(z / 0.028) * 0.028;
+        }
+
+        raw.push({ x, y, z });
+      }
+
+      for (let i = 0; i < 900; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const rr = Math.random() * 0.20;
+
+        raw.push({
+          x: Math.cos(a) * rr * 0.70,
+          y: -1.88 + Math.sin(a) * rr * 0.22,
+          z: (Math.random() * 2 - 1) * 0.20
+        });
+      }
+
+      return duplicateToCount(raw, MAX_POINTS);
+    }
+
+    // =========================================================
+    // 立体流光文字
+    // =========================================================
+    function generateFlowTextTargets(text) {
+      const off = document.createElement("canvas");
+      off.width = 1400;
+      off.height = 480;
+
+      const ctx = off.getContext("2d");
+
+      ctx.clearRect(0, 0, off.width, off.height);
+      ctx.fillStyle = "rgb(0,0,0)";
+      ctx.fillRect(0, 0, off.width, off.height);
+
+      let fontSize = 280;
+      if (text === "我爱你") {
+        fontSize = 230;
+      }
+
+      ctx.fillStyle = "rgb(255,255,255)";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.font = `bold ${fontSize}px Microsoft YaHei, SimHei, Arial Black, sans-serif`;
+      ctx.fillText(text, off.width / 2, off.height / 2);
+
+      const img = ctx.getImageData(0, 0, off.width, off.height).data;
+
+      function brightnessAt(x, y) {
+        if (x < 0 || y < 0 || x >= off.width || y >= off.height) {
+          return 0;
+        }
+        const idx = (y * off.width + x) * 4;
+        return img[idx];
+      }
+
+      const pixels = [];
+      const step = 4;
+
+      for (let y = 0; y < off.height; y += step) {
+        for (let x = 0; x < off.width; x += step) {
+          const v = brightnessAt(x, y);
+
+          if (v > 120) {
+            const edge =
+              brightnessAt(x - step, y) < 80 ||
+              brightnessAt(x + step, y) < 80 ||
+              brightnessAt(x, y - step) < 80 ||
+              brightnessAt(x, y + step) < 80;
+
+            pixels.push({ x, y, edge });
+          }
+        }
+      }
+
+      if (pixels.length === 0) {
+        return duplicateToCount([{ x: 0, y: 0, z: 0 }], MAX_POINTS);
+      }
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+
+      for (const p of pixels) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+
+      const cx = (minX + maxX) / 2;
+      const cy = (minY + maxY) / 2;
+      const textWidth = maxX - minX;
+      const textHeight = maxY - minY;
+
+      const desiredWidth = text === "MXX" ? 4.75 : 5.35;
+      const desiredHeight = text === "MXX" ? 1.95 : 1.92;
+      const scale = Math.min(desiredWidth / textWidth, desiredHeight / textHeight);
+
+      const raw = [];
+
+      for (const p of pixels) {
+        const baseX = (p.x - cx) * scale;
+        const baseY = (cy - p.y) * scale;
+
+        const layers = p.edge ? 8 : 5;
+
+        for (let k = 0; k < layers; k++) {
+          let x = baseX + (Math.random() - 0.5) * 0.018;
+          let y = baseY + (Math.random() - 0.5) * 0.018;
+          let z = (Math.random() * 2 - 1) * (p.edge ? 0.48 : 0.30);
+
+          if (Math.random() < 0.58) {
+            x = Math.round(x / 0.018) * 0.018;
+            y = Math.round(y / 0.018) * 0.018;
+            z = Math.round(z / 0.024) * 0.024;
+          }
+
+          raw.push({ x, y, z });
+        }
+
+        if (p.edge) {
+          for (let k = 0; k < 3; k++) {
+            raw.push({
+              x: baseX + (Math.random() - 0.5) * 0.015,
+              y: baseY + (Math.random() - 0.5) * 0.015,
+              z: (Math.random() < 0.5 ? -1 : 1) * (0.30 + Math.random() * 0.25)
+            });
+          }
+        }
+      }
+
+      for (let i = 0; i < 1500; i++) {
+        const p = pixels[Math.floor(Math.random() * pixels.length)];
+        if (!p.edge && Math.random() < 0.68) continue;
+
+        const baseX = (p.x - cx) * scale;
+        const baseY = (cy - p.y) * scale;
+
+        raw.push({
+          x: baseX + (Math.random() - 0.5) * 0.035,
+          y: baseY + (Math.random() - 0.5) * 0.035,
+          z: (Math.random() * 2 - 1) * 0.55
+        });
+      }
+
+      return duplicateToCount(raw, MAX_POINTS);
+    }
+
+    // =========================================================
+    // 更漂亮的玫瑰花
+    // =========================================================
+    function generateRoseTargets() {
+      const raw = [];
+
+      function addPetal(centerX, centerY, centerZ, angle, radiusX, radiusY, thickness, curl, count) {
+        for (let i = 0; i < count; i++) {
+          const u = Math.random();
+          const v = Math.random() * 2 - 1;
+
+          // 椭圆花瓣参数
+          const px = (u - 0.15) * radiusX;
+          const py = v * radiusY * Math.sqrt(Math.max(0, 1 - Math.pow((u - 0.05) / 1.0, 2)));
+
+          // 花瓣尖端卷曲
+          const bend = curl * Math.pow(Math.max(0, u), 1.7);
+          const localZ = py * 0.18 + bend + (Math.random() - 0.5) * thickness;
+
+          const ca = Math.cos(angle);
+          const sa = Math.sin(angle);
+
+          let x = centerX + px * ca - py * sa;
+          let y = centerY + py * 0.35 + u * 0.10;
+          let z = centerZ + px * sa + py * ca * 0.25 + localZ;
+
+          if (Math.random() < 0.45) {
+            x = Math.round(x / 0.018) * 0.018;
+            y = Math.round(y / 0.018) * 0.018;
+            z = Math.round(z / 0.018) * 0.018;
+          }
+
+          raw.push({ x, y, z });
+        }
+      }
+
+      // 花心旋卷
+      for (let i = 0; i < 2200; i++) {
+        const t = Math.random() * Math.PI * 7.0;
+        const r = 0.015 + 0.055 * (t / (Math.PI * 7.0));
+        const x = Math.cos(t) * r * 0.85;
+        const z = Math.sin(t) * r * 0.68;
+        const y = 0.95 - t * 0.038 + (Math.random() - 0.5) * 0.03;
+        raw.push({ x, y, z });
+      }
+
+      // 内层花瓣
+      for (let k = 0; k < 8; k++) {
+        const ang = (k / 8) * Math.PI * 2 + Math.random() * 0.15;
+        addPetal(
+          Math.cos(ang) * 0.10,
+          0.78 + Math.random() * 0.04,
+          Math.sin(ang) * 0.07,
+          ang,
+          0.42,
+          0.22,
+          0.03,
+          0.10,
+          180
+        );
+      }
+
+      // 中层花瓣
+      for (let k = 0; k < 12; k++) {
+        const ang = (k / 12) * Math.PI * 2 + Math.random() * 0.12;
+        addPetal(
+          Math.cos(ang) * 0.18,
+          0.70 + Math.random() * 0.05,
+          Math.sin(ang) * 0.11,
+          ang,
+          0.58,
+          0.28,
+          0.035,
+          0.14,
+          180
+        );
+      }
+
+      // 外层大花瓣
+      for (let k = 0; k < 16; k++) {
+        const ang = (k / 16) * Math.PI * 2 + Math.random() * 0.10;
+        addPetal(
+          Math.cos(ang) * 0.30,
+          0.56 + Math.random() * 0.04,
+          Math.sin(ang) * 0.18,
+          ang,
+          0.78,
+          0.36,
+          0.04,
+          0.18,
+          160
+        );
+      }
+
+      // 顶部亮粒子，让花更柔和饱满
+      for (let i = 0; i < 1200; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.10 + Math.random() * 0.45;
+        raw.push({
+          x: Math.cos(a) * r * 0.80,
+          y: 0.72 + Math.random() * 0.42,
+          z: Math.sin(a) * r * 0.55
+        });
+      }
+
+      // 花萼过渡
+      for (let i = 0; i < 600; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 0.05 + Math.random() * 0.14;
+        raw.push({
+          x: Math.cos(a) * r,
+          y: 0.18 + Math.random() * 0.10,
+          z: Math.sin(a) * r
+        });
+      }
+
+      // 花茎
+      for (let i = 0; i < 1800; i++) {
+        const t = Math.random();
+        const y = -2.05 + t * 2.25;
+        const sway = 0.07 * Math.sin(t * Math.PI * 1.25);
+
+        raw.push({
+          x: sway + (Math.random() - 0.5) * 0.05,
+          y,
+          z: (Math.random() - 0.5) * 0.05
+        });
+      }
+
+      // 叶子
+      function addLeaf(sign, y0, tilt) {
+        for (let i = 0; i < 950; i++) {
+          const u = Math.random();
+          const v = Math.random() * 2 - 1;
+
+          const len = u * 0.62;
+          const width = (1 - u) * 0.30 * (1 - v * v);
+
+          let x = sign * (0.10 + len);
+          let y = y0 + v * width * 0.60;
+          let z = v * width * 0.95;
+
+          // 叶片轻微倾斜
+          const ca = Math.cos(tilt);
+          const sa = Math.sin(tilt);
+
+          const rx = x * ca - z * sa;
+          const rz = x * sa + z * ca;
+
+          raw.push({
+            x: rx + (Math.random() - 0.5) * 0.03,
+            y: y + (Math.random() - 0.5) * 0.02,
+            z: rz + (Math.random() - 0.5) * 0.03
+          });
+        }
+      }
+
+      addLeaf(-1, -0.72, -0.35);
+      addLeaf(1, -1.18, 0.35);
+
+      return duplicateToCount(raw, MAX_POINTS);
+    }
+
+    const TARGETS = {
+      heart: generateDiamondHeartTargets(),
+      mxx: generateFlowTextTargets("MXX"),
+      love: generateFlowTextTargets("我爱你"),
+      rose: generateRoseTargets()
+    };
+
+    // =========================================================
+    // 粒子系统
+    // =========================================================
+    const currentPositions = new Float32Array(MAX_POINTS * 3);
+    const renderPositions = new Float32Array(MAX_POINTS * 3);
+    const targetPositions = new Float32Array(MAX_POINTS * 3);
+
+    for (let i = 0; i < MAX_POINTS; i++) {
+      currentPositions[i * 3] = (Math.random() - 0.5) * 5;
+      currentPositions[i * 3 + 1] = (Math.random() - 0.5) * 5;
+      currentPositions[i * 3 + 2] = (Math.random() - 0.5) * 4;
+
+      renderPositions[i * 3] = currentPositions[i * 3];
+      renderPositions[i * 3 + 1] = currentPositions[i * 3 + 1];
+      renderPositions[i * 3 + 2] = currentPositions[i * 3 + 2];
+    }
+
+    targetPositions.set(TARGETS.heart);
+
+    const particleGeo = new THREE.BufferGeometry();
+    particleGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(renderPositions, 3)
+    );
+
+    const pointMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.048,
+      transparent: true,
+      opacity: 0.97,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+
+    const glowMat = new THREE.PointsMaterial({
+      color: 0xf6fbff,
+      size: 0.115,
+      transparent: true,
+      opacity: 0.16,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+
+    const particlePoints = new THREE.Points(particleGeo, pointMat);
+    const particleGlow = new THREE.Points(particleGeo, glowMat);
+
+    const group = new THREE.Group();
+    group.add(particleGlow);
+    group.add(particlePoints);
+    group.scale.set(1.58, 1.58, 1.58);
+    scene.add(group);
+
+    // =========================================================
+    // 发光核心
+    // =========================================================
+    function makeGlowTexture() {
+      const c = document.createElement("canvas");
+      c.width = 128;
+      c.height = 128;
+
+      const g = c.getContext("2d");
+      const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+
+      grad.addColorStop(0, "rgba(255,255,255,1)");
+      grad.addColorStop(0.18, "rgba(255,255,255,0.92)");
+      grad.addColorStop(0.45, "rgba(210,225,255,0.35)");
+      grad.addColorStop(1, "rgba(210,225,255,0)");
+
+      g.fillStyle = grad;
+      g.fillRect(0, 0, 128, 128);
+
+      return new THREE.CanvasTexture(c);
+    }
+
+    const glowSpriteMat = new THREE.SpriteMaterial({
+      map: makeGlowTexture(),
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      opacity: 0.9
+    });
+
+    const coreGlow = new THREE.Sprite(glowSpriteMat);
+    coreGlow.position.set(0, -1.88, 0);
+    coreGlow.scale.set(2.2, 2.2, 1);
+    group.add(coreGlow);
+
+    // =========================================================
+    // 流光线
+    // =========================================================
+    const strandCount = 620;
+    const strandPositions = new Float32Array(strandCount * 2 * 3);
+
+    const strandGeo = new THREE.BufferGeometry();
+    strandGeo.setAttribute(
+      "position",
+      new THREE.BufferAttribute(strandPositions, 3)
+    );
+
+    const strandMat = new THREE.LineBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.14,
+      blending: THREE.AdditiveBlending
+    });
+
+    const strands = new THREE.LineSegments(strandGeo, strandMat);
+    group.add(strands);
+
+    // =========================================================
+    // 模式
+    // =========================================================
+    let currentMode = "heart";
+
+    function applyModeVisuals(mode) {
+      if (mode === "rose") {
+        pointMat.color.set(0xffb0c8);
+        glowMat.color.set(0xffd8e5);
+        glowMat.opacity = 0.18;
+      } else {
+        pointMat.color.set(0xffffff);
+        glowMat.color.set(0xf6fbff);
+        glowMat.opacity = 0.16;
+      }
+    }
+
+    function setMode(mode) {
+      if (!TARGETS[mode]) return;
+      if (mode === currentMode) return;
+
+      currentMode = mode;
+      targetPositions.set(TARGETS[mode]);
+      applyModeVisuals(mode);
+
+      if (mode === "heart") {
+        statusEl.textContent = "当前模式：钻石流光心";
+      } else if (mode === "mxx") {
+        statusEl.textContent = "当前模式：所有粒子组成 MXX";
+      } else if (mode === "love") {
+        statusEl.textContent = "当前模式：所有粒子组成 我爱你";
+      } else if (mode === "rose") {
+        statusEl.textContent = "当前模式：所有粒子组成 玫瑰花";
+      }
+    }
+
+    // 键盘测试
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "0") setMode("heart");
+      if (e.key === "1") setMode("mxx");
+      if (e.key === "2") setMode("love");
+      if (e.key === "3") setMode("rose");
+    });
+
+    // =========================================================
+    // 手势识别
+    // =========================================================
+    let handLandmarker = null;
+    let lastVideoTime = -1;
+
+    let targetRotX = 0;
+    let targetRotY = 0;
+    let targetScale = 1.58;
+    let targetPosX = 0;
+    let targetPosY = 0;
+
+    let pendingFingerCount = -1;
+    let stableFingerFrames = 0;
+
+    function countRaisedFingers(hand) {
+      const fingers = [
+        { tip: 8, pip: 6, mcp: 5 },
+        { tip: 12, pip: 10, mcp: 9 },
+        { tip: 16, pip: 14, mcp: 13 },
+        { tip: 20, pip: 18, mcp: 17 }
+      ];
+
+      let count = 0;
+
+      for (const f of fingers) {
+        const tip = hand[f.tip];
+        const pip = hand[f.pip];
+        const mcp = hand[f.mcp];
+
+        if (tip.y < pip.y - 0.03 && pip.y < mcp.y - 0.01) {
+          count++;
+        }
+      }
+
+      return count;
+    }
+
+    function applyFingerMode(fingerCount) {
+      if (fingerCount === 1) {
+        setMode("mxx");
+      } else if (fingerCount === 2) {
+        setMode("love");
+      } else if (fingerCount === 3) {
+        setMode("rose");
+      } else {
+        setMode("heart");
+      }
+    }
+
+    async function initGesture() {
+      statusEl.textContent = "正在加载手势识别模型...";
+
+      const vision = await FilesetResolver.forVisionTasks(
+        "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+      );
+
+      handLandmarker = await HandLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath:
+            "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+          delegate: "GPU"
+        },
+        runningMode: "VIDEO",
+        numHands: 1
+      });
+
+      statusEl.textContent = "正在打开摄像头...";
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { width: 640, height: 480 },
+        audio: false
+      });
+
+      video.srcObject = stream;
+
+      video.addEventListener("loadeddata", () => {
+        statusEl.textContent = "当前模式：钻石流光心";
+        detectLoop();
+      });
+    }
+
+    function detectLoop() {
+      if (!handLandmarker) {
+        requestAnimationFrame(detectLoop);
+        return;
+      }
+
+      const now = performance.now();
+
+      if (video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime;
+
+        const result = handLandmarker.detectForVideo(video, now);
+
+        if (result.landmarks && result.landmarks.length > 0) {
+          const hand = result.landmarks[0];
+
+          const palm = hand[9];
+          const indexMcp = hand[5];
+          const pinkyMcp = hand[17];
+
+          targetRotY = (0.5 - palm.x) * Math.PI * 1.7;
+          targetRotX = (palm.y - 0.5) * Math.PI * 0.75;
+
+          const handWidth = dist2D(indexMcp, pinkyMcp);
+          targetScale = clamp(1.18 + handWidth * 5.8, 1.38, 2.18);
+
+          targetPosX = (0.5 - palm.x) * 1.1;
+          targetPosY = (0.5 - palm.y) * 0.65;
+
+          const fingerCount = countRaisedFingers(hand);
+
+          if (fingerCount === pendingFingerCount) {
+            stableFingerFrames++;
+          } else {
+            pendingFingerCount = fingerCount;
+            stableFingerFrames = 0;
+          }
+
+          if (stableFingerFrames >= 4) {
+            applyFingerMode(fingerCount);
+          }
+        } else {
+          statusEl.textContent = "没有检测到手，默认显示钻石流光心";
+          setMode("heart");
+        }
+      }
+
+      requestAnimationFrame(detectLoop);
+    }
+
+    // =========================================================
+    // 流光线更新
+    // =========================================================
+    function updateStrands(time) {
+      const arr = particleGeo.attributes.position.array;
+
+      let anchorY = -1.88;
+
+      if (currentMode === "mxx" || currentMode === "love") {
+        anchorY = -1.05;
+      } else if (currentMode === "rose") {
+        anchorY = -1.55;
+      }
+
+      for (let i = 0; i < strandCount; i++) {
+        const idx = ((i * 23 + Math.floor(time * 0.01)) % MAX_POINTS) * 3;
+
+        strandPositions[i * 6] = 0;
+        strandPositions[i * 6 + 1] = anchorY;
+        strandPositions[i * 6 + 2] = 0;
+
+        strandPositions[i * 6 + 3] = arr[idx];
+        strandPositions[i * 6 + 4] = arr[idx + 1];
+        strandPositions[i * 6 + 5] = arr[idx + 2];
+      }
+
+      strandGeo.attributes.position.needsUpdate = true;
+
+      if (currentMode === "heart") {
+        strandMat.opacity = 0.13 + 0.05 * Math.sin(time * 0.003);
+      } else if (currentMode === "rose") {
+        strandMat.opacity = 0.08 + 0.03 * Math.sin(time * 0.003);
+      } else {
+        strandMat.opacity = 0.085 + 0.035 * Math.sin(time * 0.003);
+      }
+    }
+
+    // =========================================================
+    // 动画循环
+    // =========================================================
+    let last = performance.now();
+
+    function animate(now) {
+      requestAnimationFrame(animate);
+
+      const dt = Math.min(0.033, (now - last) / 1000);
+      last = now;
+
+      bgStars.rotation.y += dt * 0.018;
+
+      const arr = particleGeo.attributes.position.array;
+      const morphSpeed = currentMode === "heart" ? 0.080 : 0.095;
+
+      for (let i = 0; i < MAX_POINTS; i++) {
+        const k = i * 3;
+
+        currentPositions[k] += (targetPositions[k] - currentPositions[k]) * morphSpeed;
+        currentPositions[k + 1] += (targetPositions[k + 1] - currentPositions[k + 1]) * morphSpeed;
+        currentPositions[k + 2] += (targetPositions[k + 2] - currentPositions[k + 2]) * morphSpeed;
+
+        const phase = PHASES[i];
+        let pulse = 1;
+        let driftZ = 0;
+
+        if (currentMode === "heart") {
+          pulse = 1 + 0.018 * Math.sin(now * 0.003 + phase);
+          driftZ = 0.010 * Math.sin(now * 0.004 + phase * 1.6);
+        } else if (currentMode === "rose") {
+          pulse = 1 + 0.008 * Math.sin(now * 0.003 + phase);
+          driftZ = 0.005 * Math.sin(now * 0.004 + phase * 1.3);
+        } else {
+          pulse = 1 + 0.010 * Math.sin(now * 0.003 + phase);
+          driftZ = 0.006 * Math.sin(now * 0.004 + phase * 1.2);
+        }
+
+        arr[k] = currentPositions[k] * pulse;
+        arr[k + 1] = currentPositions[k + 1] * pulse;
+        arr[k + 2] = currentPositions[k + 2] + driftZ;
+      }
+
+      particleGeo.attributes.position.needsUpdate = true;
+
+      updateStrands(now);
+
+      group.rotation.x += (targetRotX - group.rotation.x) * 0.08;
+      group.rotation.y += (targetRotY - group.rotation.y) * 0.08;
+      group.rotation.z += dt * 0.10;
+
+      group.position.x += (targetPosX - group.position.x) * 0.08;
+      group.position.y += (targetPosY - group.position.y) * 0.08;
+
+      const s = group.scale.x + (targetScale - group.scale.x) * 0.08;
+      group.scale.set(s, s, s);
+
+      if (currentMode === "heart") {
+        coreGlow.visible = true;
+        coreGlow.position.set(0, -1.88, 0);
+        const glowScale = 2.15 + 0.18 * Math.sin(now * 0.004);
+        coreGlow.scale.set(glowScale, glowScale, 1);
+      } else if (currentMode === "rose") {
+        coreGlow.visible = true;
+        coreGlow.position.set(0, 0.78, 0);
+        const glowScale = 1.30 + 0.10 * Math.sin(now * 0.004);
+        coreGlow.scale.set(glowScale, glowScale, 1);
+      } else {
+        coreGlow.visible = true;
+        coreGlow.position.set(0, -1.05, 0);
+        const glowScale = 1.35 + 0.10 * Math.sin(now * 0.004);
+        coreGlow.scale.set(glowScale, glowScale, 1);
+      }
+
+      light1.position.x = Math.sin(now * 0.001) * 2.6;
+      light1.position.y = 2 + Math.cos(now * 0.0012) * 1.0;
+
+      renderer.render(scene, camera);
+    }
+
+    // =========================================================
+    // 自适应
+    // =========================================================
+    window.addEventListener("resize", () => {
+      W = window.innerWidth;
+      H = window.innerHeight;
+
+      camera.aspect = W / H;
+      camera.updateProjectionMatrix();
+
+      renderer.setSize(W, H);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    });
+
+    // =========================================================
+    // 启动
+    // =========================================================
+    applyModeVisuals("heart");
+
+    initGesture().catch((err) => {
+      console.error(err);
+      statusEl.textContent =
+        "启动失败：请允许摄像头，并保持联网。如果双击打不开摄像头，请用 localhost 打开。";
+    });
+
+    animate(performance.now());
+  </script>
+</body>
+</html>
